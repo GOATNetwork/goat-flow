@@ -51,16 +51,19 @@ of assuming every `429` is an alias-limit error or creating another payment.
 
 Popup and tab modes need `open()` synchronously inside the click handler.
 Calling it after awaiting session creation can trigger a popup blocker. Use
-`redirectToCheckout()` for an asynchronous flow. If a strict COOP policy breaks
-the opener channel, use redirect mode. See the [Checkout SDK](../goatx402-checkout/README.md).
+`redirectToCheckout()` for an asynchronous flow or when the SDK reports
+`popup_blocked`. If it reports `opener_unavailable`, leave the existing window
+open so the buyer can continue there. See the [Checkout SDK](../goatx402-checkout/README.md).
 
-## Checkout shows success but the order is not fulfilled
+<a id="checkout-shows-success-but-the-order-is-not-fulfilled"></a>
+
+## Checkout shows success but the payment order is still pending
 
 A browser success callback or redirect is a UI signal. On your backend, use the
-saved session to resolve the payment, verify its trusted status and expected
-terms, and fulfill once. Crypto orders may advance directly to `INVOICED`
-between polls. Card uses its own confirmation contract and need not have a
-transaction hash. See [confirmation](goat-flow-developer-quickstart.md#5-read-the-payment-result-on-the-backend).
+saved session to find the payment order. Once you verify that it is complete and
+matches the saved purchase, record the payment once. Crypto orders may advance
+directly to `INVOICED` between polls. Card uses its own confirmation contract
+and need not have a transaction hash. See [confirmation](goat-flow-developer-quickstart.md#5-read-the-payment-result-on-the-backend).
 
 ## The wallet sent a transaction but confirmation timed out
 

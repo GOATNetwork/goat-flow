@@ -470,8 +470,10 @@ The screenshot shows a completed Testnet3 DIRECT payment order.
 
 ### 11.1 Check a payment order
 
-Match the amount, chain, token, recipient, and transaction to your saved purchase.
-See the [payment order statuses](goat-flow-api-reference.md#5-read-order-status).
+In **All Orders**, match the order and amount to the purchase. For Crypto,
+also check the chain, token, recipient, and transaction. A card charge can
+succeed while the GOAT Flow payment order is on hold. **Invoiced** means
+the payment order is complete. See [payment order statuses](goat-flow-api-reference.md#5-read-order-status).
 For an automated check, use the [backend confirmation flow](goat-flow-developer-quickstart.md#5-read-the-payment-result-on-the-backend)
 or [verify the webhook notification](#verify-before-fulfillment).
 
