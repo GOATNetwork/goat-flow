@@ -183,9 +183,10 @@ status, and Stripe test/live mode are deployment configuration. The payer must
 still complete the hosted page; creating a link is not confirmation.
 
 Save the session and validate its URL against the selected environment's
-Checkout origin on the backend. Return `{ checkoutId, url }` to the browser
-and keep merchant credentials on the backend. See the
-[Quick Start example](../goat-flow-developer-quickstart.md#3-create-and-save-a-session-on-the-backend).
+Checkout origin on the backend. For a payable session, return
+`{ action: 'checkout', checkoutId, origin }` and use that origin to open checkout.
+Otherwise return `{ action: 'status', message }` and display the message.
+See the [Quick Start example](../goat-flow-developer-quickstart.md#4-open-checkout-in-the-browser).
 
 Use `display: 'popup'` by default, `tab` for a new tab, and `redirect` when the
 opener channel is unavailable. `redirectToCheckout()` and redirect display do

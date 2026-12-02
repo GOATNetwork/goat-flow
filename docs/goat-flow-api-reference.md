@@ -458,14 +458,11 @@ The exported `CheckoutSession.checkoutType` / Go `CheckoutType` response field
 is typed as `string`. Known current values are `DIRECT` and `DELEGATE`; handle an
 unknown future value explicitly.
 
-The backend saves the session, checks the returned URL against its configured
-Checkout origin, and sends `{ checkoutId, url }` to the browser. Keep API
-credentials on the backend. With these validated values:
-
-```ts
-const goat = GoatCheckout({ origin: new URL(session.url).origin })
-goat.open({ checkoutId: session.checkoutId })
-```
+Save the session on your backend and validate its URL against the configured
+Checkout origin. In the [Quick Start](goat-flow-developer-quickstart.md#4-open-checkout-in-the-browser),
+the application returns `{ action: 'checkout', checkoutId, origin }` for a
+payable session. Otherwise it returns `{ action: 'status', message }` and the
+browser displays the message.
 
 The public page normally owns:
 

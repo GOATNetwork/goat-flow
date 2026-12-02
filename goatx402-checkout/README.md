@@ -70,24 +70,25 @@ the popup or tab.
 
 ## Hosted Checkout Session
 
-Create the DIRECT session with `goatflow-sdk-server` on the backend. Save it
-and check its URL against the configured Checkout origin before returning
-`{ checkoutId, url }` to the browser, as in the [Quick Start](../docs/goat-flow-developer-quickstart.md#3-create-and-save-a-session-on-the-backend).
-Keep merchant credentials on the backend. In the browser:
+Create and save the DIRECT session on your backend. Validate its URL against
+the configured Checkout origin. The [Quick Start](../docs/goat-flow-developer-quickstart.md#4-open-checkout-in-the-browser)
+shows how to fetch and validate your application's response. Use the validated
+result to open checkout or display the current status.
 
 ```ts
-const goat = GoatCheckout({ origin: new URL(session.url).origin })
-goat.open({
-  checkoutId: session.checkoutId,
-  display: 'tab',
-  onSuccess: (result) => {
-    // Confirm fulfillment with trusted backend status or a verified webhook.
-  },
-})
-
-// Full-page alternative:
-goat.redirectToCheckout({ checkoutId: session.checkoutId })
+if (result.action === 'checkout') {
+  const goat = GoatCheckout({ origin: result.origin })
+  goat.redirectToCheckout({ checkoutId: result.checkoutId })
+} else if (result.action === 'status') {
+  statusLine.textContent = result.message
+} else {
+  throw new Error('Unexpected checkout response')
+}
 ```
+
+To open a new tab, prepare the SDK instance in the `checkout` branch before
+the buyer clicks. Call `goat.open({ checkoutId: result.checkoutId, display: 'tab' })`
+from the click handler.
 
 The hosted page reads the session terms. The server SDK response exposes
 `checkoutType` as `string`; public merchant integrations use `DIRECT` and

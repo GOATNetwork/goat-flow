@@ -71,8 +71,9 @@ GOATX402_API_SECRET=your_testnet_api_secret
 GOATX402_MERCHANT_ID=your_testnet_merchant_id
 ```
 
-Your backend uses `GOATX402_CHECKOUT_ORIGIN` to validate the session URL before
-sharing it with the browser and to read the session status in step 5.
+Your backend checks the session URL against `GOATX402_CHECKOUT_ORIGIN` before
+sending the checkout ID and origin to the browser. Step 5 uses the same origin
+to read the session status.
 
 Keep the API secret out of frontend environment variables and browser bundles.
 Use credentials, products, and checkout origins from the same environment;
@@ -229,9 +230,17 @@ deployment boundary are documented in
 [Checkout status](goat-flow-api-reference.md#read-checkout-status).
 Treat the opaque checkout ID as a bearer capability and keep it out of logs.
 
-Run confirmation in a backend job for the saved purchase. Your authenticated
-order-status route can then show the stored result on repeat visits. If the
-session has no order yet or the status read fails, keep the purchase pending.
+Run confirmation in a backend job and save the result for the buyer's order-status page.
+When the Crypto session has no `order_id`, `readCryptoPayment` returns its
+session state in `checkoutStatus`.
+
+- For `OPEN`, show “Awaiting payment” and check again later.
+- For `EXPIRED` or `CANCELLED`, show “Checkout expired” or “Checkout cancelled”
+  and stop polling this session. Reconcile any reported transfer before offering another payment.
+
+If the status request fails, keep the last known state or show “Checking payment
+status” on the first read. Retry transient errors and investigate persistent
+errors before requesting another payment.
 
 Wait for the authenticated order to reach `INVOICED`. At `PAYMENT_CONFIRMED`,
 keep the purchase pending. The example retries a proof 404 only for the
