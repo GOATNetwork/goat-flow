@@ -474,7 +474,7 @@ atomic receipt-ID store** so a receipt cannot be redeemed twice across replicas.
 
 ## Related
 
-- [Hosted Checkout](../goat-flow-developer-quickstart.md) — browser checkout for DIRECT products and sessions
+- [Hosted Checkout](../goat-flow-developer-quickstart.md) — create a DIRECT Crypto session and open it in the browser
 - [API Reference](.././goat-flow-api-reference.md) — HMAC-authenticated merchant API
 - [DApp Integration Skill](.././goat-flow-dapp-integration/SKILL.md) — coding-agent integration workflow
 - [PayKit payer/agent CLI](../../goatx402-quickpay/README.md)

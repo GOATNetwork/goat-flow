@@ -159,12 +159,14 @@ This same-origin rule is specific to QuickPay-driven MPP. A standalone
 `goatflow-sdk` `MPPClient` instead uses the deployment's configured Core/API
 `coreUrl`.
 
-Manifest validation is a discovery/preflight boundary, not the final transfer
-instruction. Non-array token or route lists are normalized to empty lists,
-`payX402()` rejects an explicitly disabled `custom_amount` flag for new
-sessions, and Product limits remain server-authoritative. An explicit
-idempotency key can resume an existing payment after a merchant disables a rail. The returned session or MPP challenge
-provides the current transfer terms.
+Without an explicit idempotency key, `payX402()` checks that x402 and custom
+amounts are enabled and that the amount is within the selected token's limits.
+Passing a key skips those three local checks, even on the first call. The
+server can recover an existing payment or validate a new one against its
+current settings. Product limits are enforced by the server.
+
+The manifest supplies discovery data. Non-array token or route lists are
+treated as empty. Use the returned session or MPP challenge for transfer terms.
 
 ## Retry safety (avoid double-paying)
 

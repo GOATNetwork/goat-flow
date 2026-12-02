@@ -81,7 +81,7 @@ see the [environment table](goat-flow-api-reference.md#1-origins-and-configurati
 ## 3. Create and save a session on the backend
 
 ```ts
-import { GoatFlowClient, type CheckoutSession } from 'goatflow-sdk-server'
+import { GoatFlowClient, GoatFlowError, type CheckoutSession } from 'goatflow-sdk-server'
 
 const flow = new GoatFlowClient({
   baseUrl: process.env.GOATX402_API_URL!,
@@ -162,7 +162,8 @@ Call `startPayment` from your Pay button. The route above belongs to your app;
 it is the route implemented in step 3, not a GOAT Flow endpoint. Apply your
 framework's normal authentication and CSRF protection to it.
 
-The hosted page handles wallet connection and payment. A full-page redirect
+Open hosted checkout in a top-level tab or window. Iframe embedding is unsupported.
+A full-page redirect
 works after the asynchronous session request. If using a popup instead,
 `open()` must run synchronously inside a user gesture; see the
 [browser SDK](../goatx402-checkout/README.md).
@@ -201,9 +202,17 @@ export async function readCryptoPayment(checkoutId: string) {
       order.orderId !== session.order_id) {
     throw new Error('Payment does not match this merchant session')
   }
-  const paid = order.status === 'PAYMENT_CONFIRMED' || order.status === 'INVOICED'
-  const proof = paid ? await flow.getOrderProof(order.orderId) : undefined
-  return { checkoutStatus: session.status, order, proof }
+  const result = { checkoutStatus: session.status, order }
+  if (order.status !== 'INVOICED') return result
+  try {
+    const proof = await flow.getOrderProof(order.orderId)
+    return { ...result, proof }
+  } catch (error) {
+    if (error instanceof GoatFlowError && error.status === 404 && error.message === 'proof not available') {
+      return { ...result, proofPending: true }
+    }
+    throw error
+  }
 }
 ```
 
@@ -216,7 +225,11 @@ Call this from a backend job or your application's authenticated order-status
 route. An absent order means there is no crypto order to confirm yet; a failed
 request means the result is unknown. Neither means the buyer should pay again.
 
-Before fulfillment, match the merchant, session, chain, token contract, and
+Wait for the authenticated order to reach `INVOICED`. At `PAYMENT_CONFIRMED`,
+keep the purchase pending. If `proofPending` is true, retry the read with
+backoff and a deadline, then reconcile the order if the proof is still missing.
+
+Once you have the proof, match the merchant, session, chain, token contract, and
 transaction to the saved purchase. Use the token decimals and expected receiving
 address from your trusted merchant configuration for that chain and token.
 Compare the expected amount in base units with `proof.payload.amount_wei`
@@ -224,7 +237,8 @@ and the expected recipient with `proof.payload.to_addr`.
 The proof's `signature` is a digest, not a signed attestation; see
 [Read proof](goat-flow-api-reference.md#6-read-proof).
 
-Only then mark the business order paid and fulfill it atomically, once.
+After those checks pass and the purchase is still eligible for delivery,
+mark the business order paid and fulfill it atomically, once.
 `FAILED`, `EXPIRED`, and `CANCELLED` do not authorize fulfillment. A browser
 callback or return URL updates the UI only. If using webhooks, implement the
 deployment-confirmed [verification contract](merchant-guide.md#9-webhook-configuration).
@@ -242,6 +256,8 @@ deployment-confirmed [verification contract](merchant-guide.md#9-webhook-configu
   credentials, receiving configuration, and fee balance.
 
 For Card, use the [Card session example](goat-flow-api-reference.md#9-hosted-checkout-sessions)
-and the deployment's trusted Card confirmation contract; the crypto proof flow
-above does not apply. For Go, use the [Go SDK guide](../goatx402-sdk-server-go/README.md).
+and confirm completion on your backend using the deployment's trusted Card
+order (`INVOICED`), session (`COMPLETED`), or verified completion event.
+Check the purchase and any fulfillment hold before delivery. A Card charge
+can succeed while delivery is on hold. For Go, use the [Go SDK guide](../goatx402-sdk-server-go/README.md).
 Other integrations are listed in the [documentation index](README.md).

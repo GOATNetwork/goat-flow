@@ -20,6 +20,8 @@ Use this page to look up a specific contract or limitation.
 
 ```bash
 GOATX402_API_URL=https://flow-api.goat.network
+# Used by the hosted Checkout example
+GOATX402_CHECKOUT_ORIGIN=https://flow-quickpay.goat.network
 GOATX402_API_KEY=your_api_key
 GOATX402_API_SECRET=your_api_secret
 GOATX402_MERCHANT_ID=your_merchant_id
@@ -302,7 +304,11 @@ GET /api/v1/orders/{order_id}/proof
 }
 ```
 
-Retrieve proof after a trusted successful order status.
+After an authenticated order read returns `INVOICED`, request its proof.
+If that order returns `404 proof not available`, the record may still be
+pending. Retry the same read with backoff and a deadline. If it still fails,
+hold delivery and reconcile the order. For an unknown order, check its ID
+and environment.
 
 The historical field name `signature` is misleading: this value is not a
 signature or attestation. It is Keccak256 over these seven payload fields,
@@ -325,7 +331,7 @@ Content-Type: application/json
 ```
 
 The SDK contract permits cancellation while the order is
-`CHECKOUT_VERIFIED`. Do not assume another state is cancellable.
+`CHECKOUT_VERIFIED`. Cancellation cannot reverse a transfer already broadcast.
 
 ## 8. Read merchant
 
@@ -378,7 +384,7 @@ The public DIRECT field mapping is:
 | `expires_in` | `expiresIn` | `ExpiresIn` | Optional lifetime in seconds |
 | `line_items_json` | `lineItems` | `LineItems` | JSON-stringified display items |
 | `public_metadata_json` | `publicMetadata` | `PublicMetadata` | JSON-stringified public metadata |
-| `private_metadata_json` | `privateMetadata` | `PrivateMetadata` | JSON-stringified merchant-only metadata |
+| `private_metadata_json` | `privateMetadata` | `PrivateMetadata` | JSON-stringified merchant metadata. The public session response excludes it. |
 | `payment_rails` | `paymentRails` | Not available | `('crypto' \| 'fiat')[]`, serialized as CSV; defaults to Crypto |
 | `fiat_currency` | `fiatCurrency` | Not available | ISO-4217 code such as `USD`; actual support is merchant/deployment-specific |
 | `fiat_amount` | `fiatAmount` | Not available | Positive decimal string such as `9.99`; not wei or integer minor units |
@@ -646,9 +652,9 @@ token, Product, or route entry selected for a payment. Current boundaries:
 
 - non-array `tokens` or `routes` values are normalized to empty lists rather
   than rejected as a malformed manifest;
-- for a fresh call without an explicit idempotency key, `payX402()` rejects a
-  disabled x402 rail or `custom_amount: false`; an explicit key allows the
-  server to attempt recovery before checking its current rail settings; and
+- without an explicit idempotency key, `payX402()` checks the x402 rail,
+  the custom-amount setting and the token's amount bounds. With a key, it
+  leaves those checks to the server, which attempts recovery first; and
 - Product min/max enforcement remains server-authoritative even when the client
   performs local price and token checks.
 
@@ -803,6 +809,43 @@ Go returns `*APIError` for non-success HTTP responses, preserving status,
 optional code, and raw body; transport and JSON errors use wrapped Go errors.
 The TypeScript authenticated helper accepts any `2xx` response, while Go
 accepts exactly `200`. Both accept `402` only for order creation.
+
+| HTTP status | What to do |
+| --- | --- |
+| `400` / `403` | Check field validation, merchant permissions and enabled payment methods. |
+| `401` | Check credentials, timestamp and nonce. Sign each request with a fresh nonce. |
+| `402` | On ordinary order creation, use the returned payment requirements. |
+| `404` | Check the saved ID and environment. For a pending payment record, follow [Read proof](#6-read-proof). |
+| `409` / `410` | Check for a conflict or a session that can no longer accept payment. Reconcile the original attempt before creating another. |
+| `429` | Honor rate limits. For QuickPay retry-key exhaustion, reuse the original key or a registered alias. |
+| `5xx` | Retry safe reads with backoff. Reconcile an uncertain create or payment before retrying it. |
+
+To inspect the HTTP status in TypeScript:
+
+```ts
+import { GoatFlowError } from 'goatflow-sdk-server'
+
+export function httpStatus(error: unknown): number | undefined {
+  return error instanceof GoatFlowError ? error.status : undefined
+}
+```
+
+In Go, use `errors.As` so the check also works when an API error is wrapped:
+
+```go
+import (
+    "errors"
+    goatflow "github.com/goatnetwork/goatflow-sdk-server"
+)
+
+func httpStatus(err error) (int, bool) {
+    var apiErr *goatflow.APIError
+    if errors.As(err, &apiErr) {
+        return apiErr.Status, true
+    }
+    return 0, false
+}
+```
 
 Browser order payment errors are returned in `PaymentResult`. MPP methods throw
 `MPPError` with stable `code`, optional `httpStatus`, original `cause`, and

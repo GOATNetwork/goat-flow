@@ -339,8 +339,9 @@ raw request bytes if the confirmed signing contract requires them.
 1. Authenticate the notification and apply its replay rules before trusting fields.
 2. Resolve its verified order/session identity to your saved business order.
    A public `client_reference_id` alone does not establish ownership.
-3. Check the successful state and expected payment terms: chain, token, recipient,
-   and amount for Crypto; currency, amount, and provider mode for Card.
+3. Confirm order `INVOICED` or Checkout Session `COMPLETED`, check any delivery
+   holds, and match the payment terms. For Crypto, check chain, token, recipient,
+   and amount. For Card, check currency, amount, and provider mode.
    A Card confirmation need not have a transaction hash or crypto proof.
 4. Durably enqueue valid events and acknowledge promptly. Make the final
    fulfillment update atomic and idempotent so duplicate delivery cannot ship twice.
@@ -568,6 +569,7 @@ protocol; GOAT Flow's profile uses its own JSON endpoints and signed receipts.
 
 1. Define the protected method/path in your application. Convert it to the
    portal identifier, for example `GET /api/docs/protected` → `GET:api:docs:protected`.
+   Use 1–200 characters from `A–Z`, `a–z`, `0–9`, or `._:~-`. The portal rejects spaces and slashes.
 2. Confirm Owner access, an enabled DIRECT merchant, MPP capability, and a
    receiving address for the intended supported chain/token.
 3. Open **Developer → MPP Routes** (`/acceptance/mpp-routes`), select **Add Route**, and
