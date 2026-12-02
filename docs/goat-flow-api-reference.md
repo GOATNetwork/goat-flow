@@ -304,11 +304,11 @@ GET /api/v1/orders/{order_id}/proof
 }
 ```
 
-After an authenticated order read returns `INVOICED`, request its proof.
-If that order returns `404 proof not available`, the record may still be
-pending. Retry the same read with backoff and a deadline. If it still fails,
-hold delivery and reconcile the order. For an unknown order, check its ID
-and environment.
+After an authenticated read confirms that the order belongs to your merchant
+and has reached `INVOICED`, a 404 on its proof can mean the record is still
+being prepared. Retry only that proof read with backoff and a deadline.
+If the 404 persists, hold delivery and reconcile the saved order ID and
+environment. A 404 on the order lookup itself needs investigation.
 
 The historical field name `signature` is misleading: this value is not a
 signature or attestation. It is Keccak256 over these seven payload fields,
@@ -389,12 +389,21 @@ The public DIRECT field mapping is:
 | `fiat_currency` | `fiatCurrency` | Not available | ISO-4217 code such as `USD`; actual support is merchant/deployment-specific |
 | `fiat_amount` | `fiatAmount` | Not available | Positive decimal string such as `9.99`; not wei or integer minor units |
 
-Use the server SDK so nested values are serialized consistently with HMAC.
+Pass `paymentRails`, `fiatCurrency`, and `fiatAmount` to the GOAT Flow
+Server SDK. It maps them to the merchant API fields above and serializes
+nested values for HMAC signing.
 
 The authenticated merchant must match `checkout_type`. For DIRECT, offering
 Crypto requires QuickPay to be enabled; a fiat-only authenticated session does
 not. Fiat eligibility and a configured Stripe runtime are still required.
 Public QuickPay Card-link creation has its own QuickPay enablement check.
+An ordinary `createOrder()` call does not require QuickPay (PayKit) activation.
+
+GOAT Flow creates the Crypto payment order and assesses its fee when the
+buyer selects a payment option and binds it to the session. The price must
+fit the selected token's precision and satisfy its minimum and the merchant's
+amount limits. The chain needs a fee configuration, and the merchant needs
+enough fee balance for any applicable charge.
 
 Card-only TypeScript example using `goatflow-sdk-server@0.4.0` and the
 Testnet3 API:

@@ -83,21 +83,19 @@ see the [environment table](goat-flow-api-reference.md#1-origins-and-configurati
 ```ts
 import { GoatFlowClient, GoatFlowError, type CheckoutSession } from 'goatflow-sdk-server'
 
+const checkoutOrigin = new URL(process.env.GOATX402_CHECKOUT_ORIGIN!).origin
 const flow = new GoatFlowClient({
   baseUrl: process.env.GOATX402_API_URL!,
   apiKey: process.env.GOATX402_API_KEY!,
   apiSecret: process.env.GOATX402_API_SECRET!,
 })
 
-const checkoutOrigin = new URL(process.env.GOATX402_CHECKOUT_ORIGIN!)
-
 export function checkoutForBrowser(session: Pick<CheckoutSession, 'checkoutId' | 'url'>) {
   const url = new URL(session.url)
-  if (url.origin !== checkoutOrigin.origin || url.protocol !== checkoutOrigin.protocol ||
-      url.username || url.password) {
-    throw new Error('Checkout URL does not match the configured checkout origin')
+  if (url.protocol !== 'https:' || url.origin !== checkoutOrigin || url.username || url.password) {
+    throw new Error('Checkout URL does not match the configured payment site')
   }
-  return { checkoutId: session.checkoutId, url: url.href }
+  return { action: 'checkout', checkoutId: session.checkoutId, origin: checkoutOrigin }
 }
 
 export async function createPaymentSession(
@@ -122,12 +120,14 @@ Connect this function to your own authenticated route, for example
 1. Load the application order and check that the signed-in buyer owns it.
 2. Read its price from your database and allocate one stable payment-intent ID.
    Serialize creation for that intent so double-clicks cannot create two payments.
-3. Call the function once for a new intent. Supply a `saveSession` callback that
-   stores `checkoutId`, `url`, `expiresAt`, environment, and expected price
-   against the order. On a repeat request, use `checkoutForBrowser` on the saved
-   session if it is still payable. Otherwise return the known payment state.
-   If URL validation fails, withhold the payment link and reconcile the saved
-   attempt before authorizing a replacement.
+3. Call `createPaymentSession` once for a new intent. Supply a `saveSession`
+   callback that saves `checkoutId`, `url`, `expiresAt`, environment, and expected
+   price against the order. If saving or URL validation fails, withhold the
+   link and reconcile the attempt before creating a replacement.
+4. On repeat requests, call `checkoutForBrowser` on the saved session only if
+   it is still payable. Otherwise return `{ action: 'status', message: '…' }`
+   with the current buyer-facing order status, such as “Confirming payment”
+   or “Paid”. Reconcile expired or unresolved attempts before replacing them.
 
 A duplicate `clientReferenceId` returns a conflict, not the previous session.
 If creation times out or the response is lost, mark the attempt unresolved and
@@ -142,25 +142,29 @@ configure [Checkout return URLs](merchant-guide.md#checkout-return-urls).
 ```ts
 import { GoatCheckout } from 'goatflow-checkout'
 
-export async function startPayment(businessOrderId: string) {
+export async function startPayment(businessOrderId: string, statusLine: HTMLElement) {
   const response = await fetch(
     `/api/orders/${encodeURIComponent(businessOrderId)}/checkout`,
     { method: 'POST', credentials: 'same-origin' },
   )
   if (!response.ok) throw new Error('Could not start checkout')
-  const { checkoutId, url } = await response.json()
-  if (typeof checkoutId !== 'string' || !checkoutId ||
-      typeof url !== 'string' || !url) {
-    throw new Error('Missing checkout session details')
+  const result = await response.json()
+  if (result?.action === 'status' && typeof result.message === 'string' && result.message) {
+    statusLine.textContent = result.message
+    return
   }
-  const checkout = GoatCheckout({ origin: new URL(url).origin })
-  checkout.redirectToCheckout({ checkoutId })
+  if (result?.action !== 'checkout' || typeof result.checkoutId !== 'string' ||
+      !result.checkoutId || typeof result.origin !== 'string' || !result.origin) {
+    throw new Error('Unexpected checkout response')
+  }
+  const checkout = GoatCheckout({ origin: result.origin })
+  checkout.redirectToCheckout({ checkoutId: result.checkoutId })
 }
 ```
 
-Call `startPayment` from your Pay button. The route above belongs to your app;
-it is the route implemented in step 3, not a GOAT Flow endpoint. Apply your
-framework's normal authentication and CSRF protection to it.
+Call `startPayment` from your Pay button with the order ID and the element
+where buyers see their order status. Use your framework's authentication
+and CSRF protection on the application route from step 3.
 
 Open hosted checkout in a top-level tab or window. Iframe embedding is unsupported.
 A full-page redirect
@@ -204,15 +208,19 @@ export async function readCryptoPayment(checkoutId: string) {
   }
   const result = { checkoutStatus: session.status, order }
   if (order.status !== 'INVOICED') return result
-  try {
-    const proof = await flow.getOrderProof(order.orderId)
-    return { ...result, proof }
-  } catch (error) {
-    if (error instanceof GoatFlowError && error.status === 404 && error.message === 'proof not available') {
-      return { ...result, proofPending: true }
+  const deadline = Date.now() + 60_000
+  for (const delayMs of [0, 1_000, 2_000]) {
+    if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs))
+    // Reserve the published SDK's 30-second request timeout before each read.
+    if (Date.now() + 30_000 > deadline) break
+    try {
+      const proof = await flow.getOrderProof(order.orderId)
+      return { ...result, proof }
+    } catch (error) {
+      if (!(error instanceof GoatFlowError && error.status === 404)) throw error
     }
-    throw error
   }
+  return { ...result, needsReconciliation: true }
 }
 ```
 
@@ -221,13 +229,15 @@ deployment boundary are documented in
 [Checkout status](goat-flow-api-reference.md#read-checkout-status).
 Treat the opaque checkout ID as a bearer capability and keep it out of logs.
 
-Call this from a backend job or your application's authenticated order-status
-route. An absent order means there is no crypto order to confirm yet; a failed
-request means the result is unknown. Neither means the buyer should pay again.
+Run confirmation in a backend job for the saved purchase. Your authenticated
+order-status route can then show the stored result on repeat visits. If the
+session has no order yet or the status read fails, keep the purchase pending.
 
 Wait for the authenticated order to reach `INVOICED`. At `PAYMENT_CONFIRMED`,
-keep the purchase pending. If `proofPending` is true, retry the read with
-backoff and a deadline, then reconcile the order if the proof is still missing.
+keep the purchase pending. The example retries a proof 404 only for the
+verified order. If it returns `needsReconciliation`, record that state on the
+purchase, hold delivery and check the saved order ID and environment. Show
+“Confirming payment” on refresh without restarting the retry window.
 
 Once you have the proof, match the merchant, session, chain, token contract, and
 transaction to the saved purchase. Use the token decimals and expected receiving
@@ -256,8 +266,10 @@ deployment-confirmed [verification contract](merchant-guide.md#9-webhook-configu
   credentials, receiving configuration, and fee balance.
 
 For Card, use the [Card session example](goat-flow-api-reference.md#9-hosted-checkout-sessions)
-and confirm completion on your backend using the deployment's trusted Card
-order (`INVOICED`), session (`COMPLETED`), or verified completion event.
-Check the purchase and any fulfillment hold before delivery. A Card charge
-can succeed while delivery is on hold. For Go, use the [Go SDK guide](../goatx402-sdk-server-go/README.md).
+and confirm completion on your backend from order `INVOICED`, session
+`COMPLETED`, or a verified completion event (`order.invoiced` or
+`quickpay.checkout.completed`). Match it to the saved purchase and check
+for fulfillment holds before delivering once. A `fiat.payment.succeeded`
+notification can arrive while delivery is on hold. For Go, use the
+[Go SDK guide](../goatx402-sdk-server-go/README.md).
 Other integrations are listed in the [documentation index](README.md).
