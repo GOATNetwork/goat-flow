@@ -158,36 +158,21 @@ not check chain, payer, or expiration.
 
 ## 4. Confirm on the backend
 
-Do not fulfill only because the wallet transaction returned successfully.
+Read the saved payment order on your backend. Use its authenticated status
+and proof to confirm the payment.
 
 ```ts
-const orderStatus = await client.getOrderStatus(orderId)
-
-const fulfillable =
-  orderStatus.status === 'PAYMENT_CONFIRMED' ||
-  orderStatus.status === 'INVOICED'
-
-if (fulfillable) {
+const order = await client.getOrderStatus(orderId)
+if (order.status === 'INVOICED') {
   const proof = await client.getOrderProof(orderId)
-  // Compare the order and proof with your saved business payment terms.
-  // Then apply your application's atomic, idempotent fulfillment transition.
+  // Match the merchant, chain, token, recipient, amount, and transaction to the saved purchase.
+  // After the checks pass, record the payment once.
 }
 ```
 
-Current SDK status values are:
-
-- `CHECKOUT_VERIFIED`
-- `PAYMENT_CONFIRMED`
-- `INVOICED`
-- `FAILED`
-- `EXPIRED`
-- `CANCELLED`
-
-Server SDK order waiters treat `PAYMENT_CONFIRMED` and `INVOICED` as successful
-terminal states. Core can advance a DIRECT order from `PAYMENT_CONFIRMED` to
-`INVOICED` in one watcher transaction, so a poller may observe only
-`INVOICED`. Before fulfillment, still validate the authenticated order's
-merchant context, chain, token, amount, recipient, and transaction identity.
+See [order statuses](../goat-flow-api-reference.md#5-read-order-status) for
+the values returned by the SDK. If the proof is still being prepared, use the
+[bounded proof retry](../goat-flow-developer-quickstart.md#5-read-the-payment-result-on-the-backend).
 
 Cancel an abandoned order only while it remains `CHECKOUT_VERIFIED`:
 

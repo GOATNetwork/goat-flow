@@ -261,7 +261,7 @@ Current SDK status values:
 
 - `CHECKOUT_VERIFIED`
 - `PAYMENT_CONFIRMED`
-- `INVOICED`
+- `INVOICED` means the GOAT Flow payment order is complete.
 - `FAILED`
 - `EXPIRED`
 - `CANCELLED`
@@ -307,7 +307,7 @@ GET /api/v1/orders/{order_id}/proof
 After an authenticated read confirms that the order belongs to your merchant
 and has reached `INVOICED`, a 404 on its proof can mean the record is still
 being prepared. Retry only that proof read with backoff and a deadline.
-If the 404 persists, hold delivery and reconcile the saved order ID and
+If the 404 persists, reconcile the saved order ID and
 environment. A 404 on the order lookup itself needs investigation.
 
 The historical field name `signature` is misleading: this value is not a
@@ -381,7 +381,7 @@ The public DIRECT field mapping is:
 | `success_url` | `successUrl` | `SuccessURL` | Optional allowlisted success redirect |
 | `cancel_url` | `cancelUrl` | `CancelURL` | Optional allowlisted cancel redirect |
 | `client_reference_id` | `clientReferenceId` | `ClientReferenceID` | Optional unique merchant correlation reference; duplicates conflict rather than returning the original session |
-| `expires_in` | `expiresIn` | `ExpiresIn` | Optional lifetime in seconds |
+| `expires_in` | `expiresIn` | `ExpiresIn` | Requested lifetime in seconds. Use the returned `expires_at`. See [Session expiration](#session-expiration). |
 | `line_items_json` | `lineItems` | `LineItems` | JSON-stringified display items |
 | `public_metadata_json` | `publicMetadata` | `PublicMetadata` | JSON-stringified public metadata |
 | `private_metadata_json` | `privateMetadata` | `PrivateMetadata` | JSON-stringified merchant metadata. The public session response excludes it. |
@@ -472,21 +472,36 @@ The public page normally owns:
 - `POST /checkout/v1/sessions/{checkout_id}/signature` for an
   operator-provisioned callback signature when required
 
-Treat the checkout ID as a bearer capability. Browser `onSuccess` is not proof
-for fulfillment.
+Treat the checkout ID as a bearer capability. Confirm payment on your backend.
 
-Persist the successful `checkout_id` and `url`. A repeated non-empty
-`client_reference_id` for the same merchant returns a conflict; it is not a
-request to recover the original opaque handle.
+### Session expiration
+
+For Crypto-only sessions, the default lifetime is 30 minutes. The service
+bounds the lifetime to 60 seconds through 24 hours. A session offering Card
+alone or with Crypto has a minimum lifetime of 60 minutes. The server raises
+shorter requests to that minimum. Use the returned `expires_at` (Unix seconds).
+
+Starting a **new Card payment attempt** requires more than 32 minutes remaining.
+With 32 minutes or less, initialization returns HTTP 410 even if the session
+is still open. If an attempt already exists, check its state before retrying.
+
+### Session references and recovery
+
+Save `checkout_id`, `url`, and `expires_at` against the purchase. Reuse the saved
+session while it is payable. Repeating a non-empty `client_reference_id` for the
+same merchant returns HTTP 409 while the original record is retained, even
+after expiry. The conflict response does not return the original checkout ID.
+
+If creation times out or the response is lost, check the saved session and
+reconcile the original attempt before requesting another payment. Create a
+replacement with a new reference only after resolving the original outcome
+and confirming the old session is no longer payable. The published SDKs have
+no session-renewal helper. See the [published SDK boundary](#published-sdk-boundary).
 
 In this HMAC API, the merchant backend supplies `client_reference_id`.
 References accepted through public Product/QuickPay checkout entry points can
 instead be buyer-supplied. A reference alone proves neither merchant
-authorization nor payment; fulfill using your saved business-order/session
-mapping and verified payment terms and status.
-
-The current public SDKs do not expose submission protocol 1 or a checkout
-renewal method; see the [published SDK boundary](#published-sdk-boundary).
+authorization nor payment. Match payments against your saved purchase and verified terms.
 
 ### Read checkout status
 
@@ -511,14 +526,14 @@ deployment before integrating:
 | `OPEN` | Session is open. A Card order can already be linked and processing or held. |
 | `BOUND` | A crypto order is linked to the session. |
 | `SIGNED` | A signature was submitted in an operator-provisioned callback flow. Public DIRECT checkout skips this step. |
-| `COMPLETED` | The linked order reached `INVOICED`. Verify the purchase and fulfillment eligibility before delivery. |
+| `COMPLETED` | The linked payment order reached `INVOICED`. |
 | `EXPIRED` | The payment window expired. Reconcile any transfer already submitted. |
 | `CANCELLED` | The session or linked order was cancelled. |
-| `FAILED` | The linked order failed. Withhold fulfillment. |
+| `FAILED` | The linked payment order failed. |
 
 For crypto, resolve `order_id` from your persisted checkout handle, then use
 the authenticated [order status](#5-read-order-status) and [proof](#6-read-proof)
-APIs. Match the expected business payment terms before fulfilling once.
+APIs. Match the payment to the expected purchase terms before recording it.
 Use `order_status` when checking an order and `status` when checking a session.
 An absent order ID, network error, or delayed status is not proof of non-payment.
 The crypto order/proof procedure does not define Card confirmation; use the

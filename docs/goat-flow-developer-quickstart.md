@@ -6,7 +6,7 @@ create a session for an application order, send the buyer to checkout, and read
 the payment result on your backend.
 
 The snippets are integration functions, not a complete web application. Your
-application supplies login, order storage, HTTP routes, and fulfillment.
+application supplies login, order storage, and HTTP routes.
 For a fixed-price Product without session-creation code, use
 [Product checkout](../goatx402-checkout/README.md#product-checkout).
 
@@ -242,10 +242,10 @@ If the status request fails, keep the last known state or show “Checking payme
 status” on the first read. Retry transient errors and investigate persistent
 errors before requesting another payment.
 
-Wait for the authenticated order to reach `INVOICED`. At `PAYMENT_CONFIRMED`,
-keep the purchase pending. The example retries a proof 404 only for the
+Check the authenticated [order status](goat-flow-api-reference.md#5-read-order-status).
+When it reaches `INVOICED`, verify the proof. The example retries a proof 404 only for the
 verified order. If it returns `needsReconciliation`, record that state on the
-purchase, hold delivery and check the saved order ID and environment. Show
+purchase and check the saved order ID and environment. Show
 “Confirming payment” on refresh without restarting the retry window.
 
 Once you have the proof, match the merchant, session, chain, token contract, and
@@ -256,18 +256,16 @@ and the expected recipient with `proof.payload.to_addr`.
 The proof's `signature` is a digest, not a signed attestation; see
 [Read proof](goat-flow-api-reference.md#6-read-proof).
 
-After those checks pass and the purchase is still eligible for delivery,
-mark the business order paid and fulfill it atomically, once.
-`FAILED`, `EXPIRED`, and `CANCELLED` do not authorize fulfillment. A browser
-callback or return URL updates the UI only. If using webhooks, implement the
+After those checks pass, record the completed payment once. A browser
+callback or return URL only updates the UI. If using webhooks, implement the
 deployment-confirmed [verification contract](merchant-guide.md#9-webhook-configuration).
 
 ## 6. Verify the complete path
 
 - Complete a payment in your selected environment and find the same order in
   that environment's Merchant Portal. Mainnet payments use real funds.
-- Confirm your backend matches the payment terms and fulfills once.
-- Refresh/retry the status read and replay a notification: fulfillment stays once.
+- Confirm your backend records the payment against the correct purchase.
+- Repeat the status read and replay a notification. Both should leave one payment record.
 - Use Testnet3 to test cancellation, expiry, and a lost API response without
   requesting a second payment.
 - Before accepting Mainnet payments, complete the
@@ -277,8 +275,7 @@ deployment-confirmed [verification contract](merchant-guide.md#9-webhook-configu
 For Card, use the [Card session example](goat-flow-api-reference.md#9-hosted-checkout-sessions)
 and confirm completion on your backend from order `INVOICED`, session
 `COMPLETED`, or a verified completion event (`order.invoiced` or
-`quickpay.checkout.completed`). Match it to the saved purchase and check
-for fulfillment holds before delivering once. A `fiat.payment.succeeded`
-notification can arrive while delivery is on hold. For Go, use the
+`quickpay.checkout.completed`). Match it to the saved purchase. A `fiat.payment.succeeded` notification can
+arrive before the GOAT Flow payment order is complete. For Go, use the
 [Go SDK guide](../goatx402-sdk-server-go/README.md).
 Other integrations are listed in the [documentation index](README.md).

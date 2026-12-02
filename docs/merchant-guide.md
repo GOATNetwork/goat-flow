@@ -334,17 +334,18 @@ redacted real delivery and confirm the event schema, signature input/headers,
 timestamp/replay rules, and retry behavior with the deployment owner. Preserve
 raw request bytes if the confirmed signing contract requires them.
 
-### Verify before fulfillment
+<a id="verify-before-fulfillment"></a>
+
+### Verify a payment notification
 
 1. Authenticate the notification and apply its replay rules before trusting fields.
 2. Resolve its verified order/session identity to your saved business order.
    A public `client_reference_id` alone does not establish ownership.
-3. Confirm order `INVOICED` or Checkout Session `COMPLETED`, check any delivery
-   holds, and match the payment terms. For Crypto, check chain, token, recipient,
+3. Match the payment terms and confirm the [payment order](goat-flow-api-reference.md#5-read-order-status)
+   or [Checkout session status](goat-flow-api-reference.md#read-checkout-status). For Crypto, check chain, token, recipient,
    and amount. For Card, check currency, amount, and provider mode.
    A Card confirmation need not have a transaction hash or crypto proof.
-4. Durably enqueue valid events and acknowledge promptly. Make the final
-   fulfillment update atomic and idempotent so duplicate delivery cannot ship twice.
+4. Durably enqueue valid events and acknowledge promptly. Repeated events must leave one payment record.
 5. Test real delivery, delay, receiver failure, retry, and reconciliation in the
    intended environment. A browser callback must not bypass server verification.
 
@@ -463,21 +464,16 @@ tokens move directly to the merchant receiving address.
 
 ![Order Detail](./images/35-order-detail.png)
 
-The example shows a Testnet3 DIRECT transfer displayed as `INVOICED`, the
-successful terminal state commonly visible after Core records the direct
-transfer and invoice.
+The screenshot shows a completed Testnet3 DIRECT payment order.
 
-### 11.1 Order status and fulfillment
+<a id="111-order-status-and-fulfillment"></a>
 
-For crypto orders, `PAYMENT_CONFIRMED` and `INVOICED` are successful states;
-the portal may show `INVOICED` without an intermediate state being visible.
-`FAILED`, `EXPIRED`, and `CANCELLED` do not authorize fulfillment.
+### 11.1 Check a payment order
 
-Your integration must verify the trusted result and expected business terms
-before fulfilling once. Use the [backend confirmation flow](goat-flow-developer-quickstart.md#5-read-the-payment-result-on-the-backend)
-or the [verified webhook contract](#9-webhook-configuration).
-Order and checkout/session status names are different; developers can find
-the exact [order fields](goat-flow-api-reference.md#5-read-order-status) in the API Reference.
+Match the amount, chain, token, recipient, and transaction to your saved purchase.
+See the [payment order statuses](goat-flow-api-reference.md#5-read-order-status).
+For an automated check, use the [backend confirmation flow](goat-flow-developer-quickstart.md#5-read-the-payment-result-on-the-backend)
+or [verify the webhook notification](#verify-before-fulfillment).
 
 ### 11.2 Order Reconciliation
 
@@ -705,9 +701,9 @@ share or publish unredacted audit data.
 - [ ] Merchant fee balance and top-up ownership cover expected traffic.
 - [ ] API secrets are backend-only; any return URLs match the merchant allowlist.
 - [ ] An environment-appropriate payment completed end to end. The backend checked
-      expected terms and fulfilled once; the result can be reconciled.
+      the expected terms and recorded the payment once.
 - [ ] Failed, cancelled, expired, delayed, duplicate, and ambiguous attempts were
-      exercised without duplicate payment or fulfillment. Webhooks, if used,
+      exercised without duplicate charges or payment records. Webhooks, if used,
       passed the deployment-confirmed authentication and replay checks.
 - [ ] Monitoring, escalation, and launch ownership are recorded.
 
