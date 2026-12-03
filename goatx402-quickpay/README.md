@@ -51,13 +51,14 @@ npx goatflow-paykit inspect https://flow-quickpay.goat.network/paykit/acme/agent
 # agent transcripts leak it): set PAYKIT_PRIVATE_KEY in your environment out-of-band
 # (e.g. from a secret manager), or pass --wallet-file <path> (a chmod 600 key file).
 
-# pay a custom amount via x402
+# Set CHAIN_ID and TOKEN_CONTRACT from the merchant's inspect output.
+# Pay a custom amount via x402.
 npx goatflow-paykit pay-x402 https://flow-quickpay.goat.network/paykit/acme/agent.md \
-  --amount 12.50 --token-contract 0xToken --chain 4217
+  --amount 12.50 --token-contract "$TOKEN_CONTRACT" --chain "$CHAIN_ID" --idempotency-key invoice-123:buyer
 
 # buy a fixed-price product (the merchant prices it; you only pick the token + chain)
 npx goatflow-paykit pay-product https://flow-quickpay.goat.network/paykit/acme/agent.md \
-  --product mug --token-contract 0xToken --chain 4217
+  --product mug --token-contract "$TOKEN_CONTRACT" --chain "$CHAIN_ID" --idempotency-key cart-456:buyer
 
 # pay a fixed MPP route
 npx goatflow-paykit pay-mpp https://flow-quickpay.goat.network/paykit/acme/agent.md \
@@ -158,14 +159,21 @@ This same-origin rule is specific to QuickPay-driven MPP. A standalone
 `goatflow-sdk` `MPPClient` instead uses the deployment's configured Core/API
 `coreUrl`.
 
-Manifest validation is a discovery/preflight boundary, not the final transfer
-instruction. Non-array token or route lists are normalized to empty lists,
-`payX402()` rejects an explicitly disabled `custom_amount` flag for new
-sessions, and Product limits remain server-authoritative. An explicit
-idempotency key can resume an existing payment after a merchant disables a rail. The returned session or MPP challenge
-provides the current transfer terms.
+Without an explicit idempotency key, `payX402()` checks that x402 and custom
+amounts are enabled and that the amount is within the selected token's limits.
+Passing a key skips those three local checks, even on the first call. The
+server can recover an existing payment or validate a new one against its
+current settings. Product limits are enforced by the server.
+
+The manifest supplies discovery data. Non-array token or route lists are
+treated as empty. Use the returned session or MPP challenge for transfer terms.
 
 ## Retry safety (avoid double-paying)
+
+Save a distinct `--idempotency-key` for each new payment intent before the
+first call. If a request times out, reuse that key with the same merchant,
+payer, and payment terms so the CLI can recover the original session. Run the
+same command without `--force` to resume polling a reused session.
 
 QuickPay session terminal states are `PAYMENT_CONFIRMED`, `EXPIRED`, `FAILED`,
 and `CANCELLED`. This is separate from the Server SDK order model, where
@@ -226,6 +234,6 @@ npm run test:run    # vitest
 npm run build       # emit dist/
 ```
 
-See the [QuickPay integration guide](../docs/goat-flow-integration.md#8-quickpay),
-[GOAT Flow MPP integration profile](../docs/mpp.md), and
+See the [QuickPay integration guide](../docs/goat-flow-api-reference.md#10-quickpay),
+[GOAT Flow MPP integration profile](../docs/advanced/mpp.md), and
 [Changelog](./CHANGELOG.md).

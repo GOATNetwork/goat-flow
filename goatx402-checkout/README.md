@@ -7,8 +7,9 @@ hosted page can offer a direct ERC-20 transfer or Card. Crypto payers connect a
 wallet and need token balance plus native gas; Card payers complete the hosted
 card flow and do not need a crypto wallet.
 
-See the public [Hosted Checkout guide](../docs/goat-flow-checkout.md) for the
-complete Crypto and Card flow and server SDK examples.
+Start with the [Developer Quick Start](../docs/goat-flow-developer-quickstart.md)
+for hosted crypto checkout. Card session fields and an example are in the
+[API Reference](../docs/goat-flow-api-reference.md#9-hosted-checkout-sessions).
 
 ## Install
 
@@ -36,6 +37,7 @@ product key, never the amount; the Product price remains server-authoritative.
 This example uses the Mainnet Checkout origin; use
 `https://flow-quickpay.testnet3.goat.network` with a
 Testnet3 merchant/Product when testing there.
+Here, `button` is the pay button and `statusLine` displays a message to the buyer.
 
 ```ts
 import { GoatCheckout } from 'goatflow-checkout'
@@ -43,18 +45,21 @@ import { GoatCheckout } from 'goatflow-checkout'
 const goat = GoatCheckout({ origin: 'https://flow-quickpay.goat.network' })
 
 button.addEventListener('click', () => {
+  const product = { merchant: 'acme', productKey: 'mug' }
   goat.open({
-    merchant: 'acme',
-    productKey: 'mug',
+    ...product,
     display: 'popup', // also: 'tab' or 'redirect'
     onSuccess: (result) => {
-      // UX signal only; fulfill from the webhook or verified order status.
+      // Confirm the payment on your backend before recording it as complete.
       console.log(result)
     },
-    onCancel: () => {},
     onError: (reason) => {
-      if (reason === 'opener_unavailable') {
-        // A strict COOP policy severed the popup channel; use redirect mode.
+      if (reason === 'popup_blocked') {
+        goat.redirectToCheckout(product)
+      } else if (reason === 'opener_unavailable') {
+        statusLine.textContent = 'Continue in the checkout window you already opened.'
+      } else {
+        console.error(reason)
       }
     },
   })
@@ -66,22 +71,25 @@ the popup or tab.
 
 ## Hosted Checkout Session
 
-Dynamic DIRECT checkout starts on the merchant backend. Create a
-server-authoritative session with `goatflow-sdk-server`, return only the opaque
-`checkoutId` to the browser, then open it with this package:
+Create and save the DIRECT session on your backend. Validate its URL against
+the configured Checkout origin. The [Quick Start](../docs/goat-flow-developer-quickstart.md#4-open-checkout-in-the-browser)
+shows how to fetch and validate your application's response. Use the validated
+result to open checkout or display the current status.
 
 ```ts
-goat.open({
-  checkoutId: session.checkoutId,
-  display: 'tab',
-  onSuccess: (result) => {
-    // Confirm fulfillment with trusted backend status or a verified webhook.
-  },
-})
-
-// Full-page alternative:
-goat.redirectToCheckout({ checkoutId: session.checkoutId })
+if (result.action === 'checkout') {
+  const goat = GoatCheckout({ origin: result.origin })
+  goat.redirectToCheckout({ checkoutId: result.checkoutId })
+} else if (result.action === 'status') {
+  statusLine.textContent = result.message
+} else {
+  throw new Error('Unexpected checkout response')
+}
 ```
+
+To open a new tab, prepare the SDK instance in the `checkout` branch before
+the buyer clicks. Call `goat.open({ checkoutId: result.checkoutId, display: 'tab' })`
+from the click handler.
 
 The hosted page reads the session terms. The server SDK response exposes
 `checkoutType` as `string`; public merchant integrations use `DIRECT` and
@@ -95,8 +103,8 @@ handle unknown future values explicitly.
 | `open({ checkoutId })` | HMAC-created Checkout Session | Yes | Dynamic Crypto and/or Card checkout; operator-provisioned compatibility sessions |
 | `openCustom({ merchant, amount })` | Browser-supplied amount | No | Donation/custom payment only |
 
-`openCustom` is deliberately untrusted. Never auto-fulfill a purchase from its
-browser amount; reconcile the confirmed amount server-side.
+For `openCustom`, the buyer enters the amount. Record the amount your backend
+confirms for that payment.
 
 PayKit's `createFiatCheckoutLink()` or `create-card-checkout` provides another
 way to create a Card payment link directly for an eligible Product. The payer
@@ -123,18 +131,24 @@ explicit deployment contract. See the
 [API Reference](../docs/goat-flow-api-reference.md) for the canonical compatibility
 fields and signature endpoint.
 
-## Security and delivery
+<a id="security-and-delivery"></a>
+
+## Browser security and payment confirmation
 
 - The configured `origin` is the trust anchor. It must be HTTPS, except loopback
   HTTP for local development, and must not include a path, query, or credentials.
 - `display: 'popup'` and `display: 'tab'` use a hardened `postMessage` channel
   validated by exact origin, exact window source, and a per-open random nonce.
-- `onSuccess` is only a UX event. Fulfill from verified backend status or an
-  authenticated webhook contract confirmed for the deployment; the public SDK
-  does not define one canonical webhook event name.
-- Redirect URLs are honored only when allowed by the merchant's redirect allowlist.
-- A strict `Cross-Origin-Opener-Policy` can sever the popup channel; use redirect
-  mode when `onError('opener_unavailable')` is reported.
+- Use `onSuccess` to update the browser UI. Record the payment as complete
+  when your backend verifies a completed payment status or a completion
+  webhook supported by your deployment.
+- Redirect URLs are honored only when allowed by the merchant's redirect
+  allowlist. Follow [Configure return URLs](../docs/merchant-guide.md#checkout-return-urls)
+  before creating a session with `successUrl` or `cancelUrl`.
+- On `opener_unavailable`, leave the checkout window open. The buyer can still
+  pay there even though the opener cannot receive updates. Reopening a Product
+  by its key can start another checkout. For a server-created session, check
+  its status on your backend and reuse the saved `checkoutId` if it is still payable.
 
 Server-created sessions default to `/paykit/direct` or `/paykit/delegate`.
 Pass `checkoutType: 'DELEGATE'` for the latter; DIRECT is the default.
